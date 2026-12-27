@@ -1,0 +1,29 @@
+name: Check paired RPE fork head
+on:
+  push:
+    branches: [ci/paired-rpe-cf160da]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.11', '3.15']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: cf160da9b0b50360e28691158f4668536d60d9da
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: |
+          test "$(git rev-parse HEAD)" = cf160da9b0b50360e28691158f4668536d60d9da
+          test "$(git hash-object contrib/paired_rpe.py)" = fbdff9b61da82f81386a9205142d3b5a487e3947
+          pip install . pytest mypy types-PyYAML black ruff
+          evo_config show --brief --no_color
+          mypy .
+          ruff check evo/ examples/ test/ contrib/paired_rpe.py
+          black --check .
+          python contrib/paired_rpe.py --help
+          pytest -q
