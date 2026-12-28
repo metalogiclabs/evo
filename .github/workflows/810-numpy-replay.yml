@@ -1,0 +1,31 @@
+name: evo 810 NumPy type check replay
+on:
+  push:
+    branches: [ci/810-numpy-replay]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ["d50976ebc62cbcc8c962b1137ac02fb7e903b914", "03ceb51e0f1655d55349d6a2a6156bc27e5db4a8"]
+        numpy: ["2.5.5", "2.6.0"]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.15'
+      - run: |
+          test "$(git rev-parse HEAD)" = "${{ matrix.ref }}"
+          git hash-object evo/core/trajectory.py
+          python -m pip install -q --upgrade pip
+          pip install -q . numpy==${{ matrix.numpy }} mypy==2.5.0 types-PyYAML==6.0.12.20261226
+          evo_config show --brief --no_color > /dev/null
+          python --version
+          pip freeze
+          mypy .
