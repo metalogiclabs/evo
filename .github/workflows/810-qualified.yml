@@ -1,0 +1,64 @@
+name: evo 810 CSV output regression
+on:
+  push:
+    branches: [ci/810-csv-qualified]
+permissions:
+  contents: read
+jobs:
+  runtime:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 465e4268118af284d842fd4cfb775b8ef156428e
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.15'
+      - name: Install exact revision
+        shell: bash
+        run: |
+          set -eo pipefail
+          test "$(git rev-parse HEAD)" = "465e4268118af284d842fd4cfb775b8ef156428e"
+          python -m pip install -q --upgrade pip
+          pip install -q . numpy==2.6.0 pytest ruff black
+          evo_config show --brief --no_color
+          python -V
+          pip freeze
+          test "$(git hash-object contrib/paired_rpe.py)" = "2f6751318b0c2aea995370c7a234501420cae9bd"
+      - name: Test saved result workflow
+        shell: python
+        run: |
+          import csv, io, subprocess, sys, tempfile
+          from pathlib import Path
+          import numpy as np
+          script = Path('contrib/paired_rpe.py').resolve()
+          with tempfile.TemporaryDirectory() as tmp:
+              for file, offset, positions in [('odom',0,[0,.1,.2,.3]),('map',.002,[0,.1,4.2,4.3])]:
+                  rows = [[i+offset,x,0,0,0,0,0,1] for i,x in enumerate(positions)]
+                  np.savetxt(Path(tmp)/(file+'.tum'), rows, fmt='%.17g')
+              for rel, dest in [('trans_part','trans.zip'),('angle_deg','rot.zip')]:
+                  subprocess.run(['evo_rpe','tum','odom.tum','map.tum','-r',rel,'--save_results',dest],cwd=tmp,check=True)
+              raw = subprocess.check_output([sys.executable,script,'trans.zip','rot.zip'],cwd=tmp)
+              print(repr(raw))
+              result = raw.decode('ascii')
+              assert b'\r\r\n' not in raw
+              rows = list(csv.reader(io.StringIO(result, newline='')))
+              assert len(rows)==4
+              print(rows)
+              assert rows[0] == ['start','end','map_m','odom_m','rpe_m','rpe_deg']
+              np.testing.assert_allclose(np.array(rows[1:],dtype=float),[[.002,1.002,.1,.1,0,0],[1.002,2.002,4.1,.1,4,0],[2.002,3.002,.1,.1,0,0]],atol=1e-12,rtol=0)
+              bad = subprocess.run([sys.executable,script,'rot.zip','trans.zip'],cwd=tmp,capture_output=True)
+              assert bad.returncode == 2 and not bad.stdout
+      - name: Formatting and lint
+        if: success() || failure()
+        shell: bash
+        run: |
+          set -eo pipefail
+          ruff check evo/ examples/ test/ contrib/paired_rpe.py
+          black --check .
